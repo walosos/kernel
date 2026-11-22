@@ -6,4 +6,4 @@ export interface WalosProcessSpawnSpawnHandle {
   terminate: () => Promise<void>;
 }
 
-export type WalosProcessProcessOnlySpawn = WalosProcessSpawn;
+export interface WalosProcessProcessOnlySpawn extends WalosProcessSpawn {}

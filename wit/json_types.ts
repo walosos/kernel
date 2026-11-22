@@ -3,7 +3,9 @@ import * as v from "valibot";
 const witWorldId = v.number();
 const witInterfaceId = v.number();
 const witTypeId = v.number();
+export type WitTypeId = v.InferOutput<typeof witTypeId>;
 const witPackageId = v.number();
+export type WitPackageId = v.InferOutput<typeof witPackageId>;
 
 const witType = v.union([
   v.literal("bool"),
@@ -21,6 +23,8 @@ const witType = v.union([
   v.literal("string"),
   witTypeId,
 ]);
+
+export type WitType = v.InferOutput<typeof witType>;
 
 const witFunction = v.object({
   name: v.string(),
@@ -42,11 +46,13 @@ const witFunction = v.object({
   params: v.array(
     v.object({
       name: v.string(),
-      ty: witType,
+      type: witType,
     }),
   ),
   result: v.optional(witType),
 });
+
+export type WitFunction = v.InferOutput<typeof witFunction>;
 
 const witWorldItem = v.union([
   v.object({
@@ -55,31 +61,33 @@ const witWorldItem = v.union([
     }),
   }),
   v.object({
-    function: witFunction, // TODO
+    function: witFunction,
   }),
   v.object({
-    type: v.object({
-      id: witTypeId,
-    }),
+    type: witTypeId,
   }),
 ]);
 
 const witWorld = v.object({
   name: v.string(),
-  imports: v.map(v.string(), witWorldItem),
-  exports: v.map(v.string(), witWorldItem),
+  imports: v.record(v.string(), witWorldItem),
+  exports: v.record(v.string(), witWorldItem),
   package: v.optional(witPackageId),
 });
+
+export type WitWorld = v.InferOutput<typeof witWorld>;
 
 const witInterface = v.object({
   name: v.string(),
-  types: v.map(v.string(), witTypeId),
-  functions: v.map(v.string(), witFunction),
+  types: v.record(v.string(), witTypeId),
+  functions: v.record(v.string(), witFunction),
   package: v.optional(witPackageId),
 });
 
+export type WitInterface = v.InferOutput<typeof witInterface>;
+
 const witTypeDef = v.object({
-  name: v.optional(v.string()),
+  name: v.union([v.string(), v.null()]),
   kind: v.union([
     v.object({
       record: v.object({
@@ -157,14 +165,14 @@ const witTypeDef = v.object({
     v.object({
       interface: witInterfaceId,
     }),
-    v.literal("none"),
+    v.null(),
   ]),
 });
 
 const witPackage = v.object({
   name: v.string(),
-  interfaces: v.map(v.string(), witInterfaceId),
-  worlds: v.map(v.string(), witWorldId),
+  interfaces: v.record(v.string(), witInterfaceId),
+  worlds: v.record(v.string(), witWorldId),
 });
 
 export const wit = v.object({

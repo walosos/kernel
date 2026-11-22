@@ -1,19 +1,50 @@
 import { $ } from "bun";
-import { wit as wit_schema } from "./json_types";
+import {
+  wit as wit_schema,
+  type WitPackageId,
+  type WitType,
+  type WitTypeId,
+  type WitWorld,
+} from "./json_types";
 import * as v from "valibot";
+import { parseArgs } from "util";
+import { camelCase, pascalCase } from "change-case";
 
-const path = import.meta.dirname;
-const worldname = process.argv[2];
+const ethrow = (err?: Error): never => {
+  throw err ?? new Error("error happened");
+};
 
-const wit_json = await $`wasm-tools component wit ${path} --json`.json();
-const wit = v.parse(wit_schema, wit_json);
+const { values } = parseArgs({
+  args: process.argv.slice(2),
+  strict: true,
+  options: {
+    wit: {
+      type: "string",
+      short: "w",
+      default: ".",
+    },
+    output: {
+      type: "string",
+      short: "o",
+      default: "./generated.ts",
+    },
+  },
+});
+
+const wit_path = values.wit ?? ethrow(new Error("wit path needed with -w"));
+const output = values.output ?? ethrow(new Error("output path needed with -o"));
+
+const wit_json = await $`wasm-tools component wit ${wit_path} --json`.json();
+let wit = v.parse(wit_schema, wit_json);
+
+let generated = "";
 
 // Generate base type
 const baseType = `// base types
 
 export type Result<T, E> = ResultOK<T> | ResultErr<E>;
 export interface ResultOK<T> { kind: "ok", value: T };
-export interface ResultErr<E> { kind: "err", error: E };
+export interface ResultErr<E> { kind: "err", value: E };
 
 export type Option<T> = OptionSome<T> | OptionNone;
 export interface OptionSome<T> { kind: "some", value: T };
@@ -41,14 +72,187 @@ export type Feature<T> = Promise<T>
 
 export type StreamReadable<T> = ReadableStream<T>;
 export type StreamWritable<T> = WritableStream<T>;
+
 `;
-const theworld = (() => {
-  const theworlds = wit.worlds.filter((world) => world.name === worldname);
-  if (theworlds.length === 0) {
-    throw new Error(`World not found: ${worldname}`);
+
+generated += baseType;
+
+interface GeneratedFunc {
+  name: string;
+  args: [string, string][];
+  result: string | undefined;
+}
+
+function generateWorld(world: WitWorld): string {
+  let interfaces: string[] = [];
+  let types: string[] = [];
+  let funcs: GeneratedFunc[] = [];
+
+  for (const k in world.imports) {
+    const item = world.imports[k]!;
+
+    if ("type" in item) {
+      const id = item.type;
+      const ty = wit.types[id] ?? ethrow(new Error(`type ${id} not found`));
+      const typeName =
+        generatePrefixFromPackage(world.package ?? ethrow()) +
+        pascalCase(ty.name ?? ethrow(new Error(`type ${id} has no name`)));
+      types.push(typeName);
+      continue;
+    } else if ("interface" in item) {
+      const id = item.interface.id;
+      const iface = wit.interfaces[id] ?? ethrow(new Error(`interface ${id} not found`));
+      const interfaceName =
+        generatePrefixFromPackage(world.package ?? ethrow()) + pascalCase(iface.name);
+      interfaces.push(interfaceName);
+      continue;
+    } else if ("function" in item) {
+      const func = item.function;
+
+      funcs.push({
+        name: camelCase(func.name),
+        args: func.params.map((p) => [camelCase(p.name), generateTypeName(p.type)]),
+        result: func.result ? generateTypeName(func.result) : undefined,
+      });
+      continue;
+    } else {
+      throw new Error(`unknown world item kind`);
+    }
   }
-  if (theworlds.length > 1) {
-    throw new Error(`Multiple worlds found: ${worldname}`);
+
+  // ignore world.exports
+
+  const interfaceName =
+    generatePrefixFromPackage(world.package ?? ethrow()) + pascalCase(world.name);
+  return `// world ${world.name}
+export interface ${interfaceName} extends ${interfaces.join(", ")} {
+  /* types
+  ${types.join("\n  ")}
+  */
+
+  // funcs
+  ${funcs.map((f) => `${f.name}(${f.args.map(([name, type]) => `${name}: ${type}`).join(", ")}): ${f.result ?? "void"};`).join("\n  ")}
+}
+`;
+}
+
+function generateTypeName(ty: WitType): string {
+  switch (ty) {
+    case "bool":
+      return "boolean";
+    case "u8":
+      return "U8";
+    case "u16":
+      return "U16";
+    case "u32":
+      return "U32";
+    case "u64":
+      return "U64";
+    case "s8":
+      return "S8";
+    case "s16":
+      return "S16";
+    case "s32":
+      return "S32";
+    case "s64":
+      return "S64";
+    case "f32":
+      return "F32";
+    case "f64":
+      return "F64";
+    case "char":
+      return "Char";
+    case "string":
+      return "string";
+    default:
+      if (typeof ty === "string") {
+        throw new Error(`unknown type ${ty}`);
+      } else {
+        return resolveTypeId(ty);
+      }
   }
-  return theworlds[0]!;
-})();
+}
+
+function resolveTypeId(id: WitTypeId): string {
+  const ty = wit.types[id] ?? ethrow(new Error(`type ${id} not found`));
+  if (ty.name !== null) {
+    if (ty.owner === null) {
+      throw new Error(`type ${id} has no owner but have name`);
+    }
+
+    if ("world" in ty.owner) {
+      const world =
+        wit.worlds[ty.owner.world] ?? ethrow(new Error(`world ${ty.owner.world} not found`));
+      return (
+        generatePrefixFromPackage(world.package ?? ethrow()) +
+        pascalCase(world.name) +
+        pascalCase(ty.name)
+      );
+    } else if ("interface" in ty.owner) {
+      const iface =
+        wit.interfaces[ty.owner.interface] ??
+        ethrow(new Error(`interface ${ty.owner.interface} not found`));
+      return (
+        generatePrefixFromPackage(iface.package ?? ethrow()) +
+        pascalCase(iface.name) +
+        pascalCase(ty.name)
+      );
+    }
+  }
+
+  if (
+    ty.kind === "resource" ||
+    "record" in ty.kind ||
+    "flags" in ty.kind ||
+    "variant" in ty.kind ||
+    "enum" in ty.kind
+  ) {
+    throw new Error(`type ${id} is defined type, but does not have name`);
+  } else if ("handle" in ty.kind) {
+    if ("own" in ty.kind.handle) {
+      return `Own<${generateTypeName(ty.kind.handle.own)}>`;
+    } else if ("borrow" in ty.kind.handle) {
+      return `Borrow<${generateTypeName(ty.kind.handle.borrow)}>`;
+    } else {
+      throw new Error(`type ${id} has unknown handle kind`);
+    }
+  } else if ("tuple" in ty.kind) {
+    return `[${ty.kind.tuple.types.map((t) => generateTypeName(t)).join(", ")}]`;
+  } else if ("option" in ty.kind) {
+    return `Option<${generateTypeName(ty.kind.option)}>`;
+  } else if ("result" in ty.kind) {
+    return `Result<${ty.kind.result.ok ? generateTypeName(ty.kind.result.ok) : "undefined"}, ${ty.kind.result.err ? generateTypeName(ty.kind.result.err) : "undefined"}>`;
+  } else if ("list" in ty.kind) {
+    return `Array<${generateTypeName(ty.kind.list)}>`;
+  } else if ("map" in ty.kind) {
+    return `Map<${generateTypeName(ty.kind.map[0])}, ${generateTypeName(ty.kind.map[1])}>`;
+  } else if ("fixed-length-list" in ty.kind) {
+    throw new Error("Not implemented yet: fixed length list");
+  } else if ("type" in ty.kind) {
+    return generateTypeName(ty.kind.type);
+  }
+
+  throw new Error("unreachable");
+}
+
+function generatePrefixFromPackage(id: WitPackageId): string {
+  const pkg = wit.packages[id] ?? ethrow(new Error(`package ${id} not found`));
+  const rawName = pkg.name;
+  const colonIndex = rawName.indexOf(":");
+  const atmarkIndex = rawName.indexOf("@");
+
+  const namespace = colonIndex !== -1 ? rawName.substring(0, colonIndex) : "";
+  const name =
+    atmarkIndex !== -1
+      ? rawName.substring(colonIndex + 1, atmarkIndex)
+      : rawName.substring(colonIndex + 1);
+
+  return `${pascalCase(namespace)}${pascalCase(name)}`;
+}
+
+// generate worlds
+for (const world of wit.worlds) {
+  generated += generateWorld(world);
+}
+
+await Bun.write(output, generated);

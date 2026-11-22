@@ -29,5 +29,7 @@ interface spawn {
 }
 
 world process-only-spawn {
+  type index = option<u32>;
   import spawn;
+  import f: func() -> string;
 }
