@@ -1,6 +1,7 @@
 import { $ } from "bun";
 import {
   wit as wit_schema,
+  type WitInterface,
   type WitPackageId,
   type WitType,
   type WitTypeId,
@@ -125,13 +126,21 @@ function generateWorld(world: WitWorld): string {
   const interfaceName =
     generatePrefixFromPackage(world.package ?? ethrow()) + pascalCase(world.name);
   return `// world ${world.name}
-export interface ${interfaceName} extends ${interfaces.join(", ")} {
-  /* types
+export interface ${interfaceName} ${interfaces.length > 0 ? `extends ${interfaces.join(", ")}` : ""} {
+  ${
+    types.length > 0
+      ? `/* types
   ${types.join("\n  ")}
-  */
+  */`
+      : ""
+  }
 
-  // funcs
-  ${funcs.map((f) => `${f.name}(${f.args.map(([name, type]) => `${name}: ${type}`).join(", ")}): ${f.result ?? "void"};`).join("\n  ")}
+  ${
+    funcs.length > 0
+      ? `// funcs
+  ${funcs.map((f) => `${f.name}(${f.args.map(([name, type]) => `${name}: ${type}`).join(", ")}): ${f.result ?? "void"};`).join("\n  ")}`
+      : ""
+  }
 }
 `;
 }
@@ -251,8 +260,6 @@ function generatePrefixFromPackage(id: WitPackageId): string {
 }
 
 // generate worlds
-for (const world of wit.worlds) {
-  generated += generateWorld(world);
-}
+generated += wit.worlds.map((w) => generateWorld(w)).join("\n");
 
 await Bun.write(output, generated);
