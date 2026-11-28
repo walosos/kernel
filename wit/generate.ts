@@ -4,6 +4,7 @@ import {
   type WitInterface,
   type WitPackageId,
   type WitType,
+  type WitTypeDef,
   type WitTypeId,
   type WitWorld,
 } from "./json_types";
@@ -145,6 +146,50 @@ export interface ${interfaceName} ${interfaces.length > 0 ? `extends ${interface
 `;
 }
 
+function generateInterface(i: WitInterface): string {
+  let types: string[] = [];
+  let funcs: GeneratedFunc[] = [];
+
+  for (const k in i.types) {
+    const id = i.types[k]!;
+    const ty = resolveTypeId(id);
+    types.push(ty);
+  }
+
+  for (const k in i.functions) {
+    const func = i.functions[k]!;
+
+    if (func.kind !== "freestanding" && func.kind !== "async-freestanding") {
+      continue;
+    }
+
+    funcs.push({
+      name: camelCase(func.name),
+      args: func.params.map((p) => [camelCase(p.name), generateTypeName(p.type)]),
+      result: func.result ? generateTypeName(func.result) : undefined,
+    });
+  }
+
+  return `// interface ${i.name}
+export interface ${generatePrefixFromPackage(i.package ?? ethrow()) + pascalCase(i.name)} {
+  ${
+    types.length > 0
+      ? `/* types
+  ${types.join("\n  ")}
+  */`
+      : ""
+  }
+
+  ${
+    funcs.length > 0
+      ? `// funcs
+  ${funcs.map((f) => `${f.name}(${f.args.map(([name, type]) => `${name}: ${type}`).join(", ")}): ${f.result ?? "void"};`).join("\n  ")}`
+      : ""
+  }
+}
+`;
+}
+
 function generateTypeName(ty: WitType): string {
   switch (ty) {
     case "bool":
@@ -174,11 +219,7 @@ function generateTypeName(ty: WitType): string {
     case "string":
       return "string";
     default:
-      if (typeof ty === "string") {
-        throw new Error(`unknown type ${ty}`);
-      } else {
-        return resolveTypeId(ty);
-      }
+      return resolveTypeId(ty);
   }
 }
 
@@ -220,10 +261,8 @@ function resolveTypeId(id: WitTypeId): string {
   } else if ("handle" in ty.kind) {
     if ("own" in ty.kind.handle) {
       return `Own<${generateTypeName(ty.kind.handle.own)}>`;
-    } else if ("borrow" in ty.kind.handle) {
-      return `Borrow<${generateTypeName(ty.kind.handle.borrow)}>`;
     } else {
-      throw new Error(`type ${id} has unknown handle kind`);
+      return `Borrow<${generateTypeName(ty.kind.handle.borrow)}>`;
     }
   } else if ("tuple" in ty.kind) {
     return `[${ty.kind.tuple.types.map((t) => generateTypeName(t)).join(", ")}]`;
@@ -261,5 +300,8 @@ function generatePrefixFromPackage(id: WitPackageId): string {
 
 // generate worlds
 generated += wit.worlds.map((w) => generateWorld(w)).join("\n");
+generated += "\n";
+// generate interfaces
+generated += wit.interfaces.map((i) => generateInterface(i)).join("\n");
 
 await Bun.write(output, generated);

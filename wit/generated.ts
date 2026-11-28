@@ -40,3 +40,13 @@ export interface WalosProcessProcessOnlySpawn extends WalosProcessSpawn {
   // funcs
   f(): string;
 }
+
+// interface spawn
+export interface WalosProcessSpawn {
+  /* types
+  WalosProcessSpawnSpawnHandle
+  */
+
+  // funcs
+  spawn(path: string, args: Array<string>, env: Array<string>): Result<Own<WalosProcessSpawnSpawnHandle>, string>;
+}
