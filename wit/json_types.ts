@@ -168,6 +168,7 @@ const witTypeDef = v.object({
     v.null(),
   ]),
 });
+export type WitTypeDef = v.InferOutput<typeof witTypeDef>;
 
 const witPackage = v.object({
   name: v.string(),
