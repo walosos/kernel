@@ -190,6 +190,95 @@ export interface ${generatePrefixFromPackage(i.package ?? ethrow()) + pascalCase
 `;
 }
 
+function generateType(id: WitTypeId): string | undefined {
+  const ty = wit.types[id] ?? ethrow(new Error(`type ${id} not found`));
+
+  if (ty.name === null) {
+    return undefined;
+  }
+
+  if (ty.owner === null) {
+    return undefined;
+  }
+
+  if (ty.kind === "resource") {
+    return generateResourceType(ty, id);
+  } else {
+    // return generateTypeName(ty.ty);
+  }
+}
+
+function generateResourceType(ty: WitTypeDef, id: WitTypeId): string | undefined {
+  if (ty.name === null) {
+    return undefined;
+  }
+
+  if (ty.owner === null) {
+    return undefined;
+  }
+
+  let prefix = "";
+  if ("world" in ty.owner) {
+    const world =
+      wit.worlds[ty.owner.world] ?? ethrow(new Error(`world ${ty.owner.world} not found`));
+    prefix = generatePrefixFromPackage(world.package ?? ethrow()) + pascalCase(world.name);
+  } else if ("interface" in ty.owner) {
+    const iface =
+      wit.interfaces[ty.owner.interface] ??
+      ethrow(new Error(`interface ${ty.owner.interface} not found`));
+    prefix = generatePrefixFromPackage(iface.package ?? ethrow()) + pascalCase(iface.name);
+  }
+
+  const methods = wit.interfaces
+    .flatMap((i) => Object.entries(i.functions).map((f) => f[1]))
+    .filter((f) => typeof f.kind === "object" && Object.entries(f.kind).find((f2) => f2[1] === id));
+
+  let funcs: GeneratedFunc[] = [];
+
+  for (const func of methods) {
+    if (typeof func.kind !== "object") {
+      continue;
+    }
+
+    const name = camelCase(removeMethodNamePrefix(func.name));
+    const args = func.params
+      .map((p) => {
+        if (p.name === "self") {
+          return undefined;
+        }
+        return [camelCase(p.name), generateTypeName(p.type)] as [string, string];
+      })
+      .filter((p) => p !== undefined);
+
+    let result;
+    if ("method" in func.kind) {
+      result = func.result !== undefined ? generateTypeName(func.result) : undefined;
+    } else if ("async-method" in func.kind) {
+      result =
+        func.result !== undefined ? `Feature<${generateTypeName(func.result)}>` : "Feature<void>";
+    } else {
+      throw new Error("Not implemented yet: many kinds of method");
+    }
+
+    funcs.push({ name, args, result });
+  }
+
+  return `// resource type ${ty.name}
+export interface ${prefix + pascalCase(ty.name)} {
+  ${
+    funcs.length > 0
+      ? `// funcs
+  ${funcs.map((f) => `${f.name}(${f.args.map(([name, type]) => `${name}: ${type}`).join(", ")}): ${f.result ?? "void"};`).join("\n  ")}`
+      : ""
+  }
+}
+`;
+}
+
+function removeMethodNamePrefix(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1);
+}
+
 function generateTypeName(ty: WitType): string {
   switch (ty) {
     case "bool":
@@ -303,5 +392,13 @@ generated += wit.worlds.map((w) => generateWorld(w)).join("\n");
 generated += "\n";
 // generate interfaces
 generated += wit.interfaces.map((i) => generateInterface(i)).join("\n");
+generated += "\n";
+// generate types
+generated += wit.types
+  .keys()
+  .map((id) => generateType(id))
+  .filter((t) => t !== undefined)
+  .toArray()
+  .join("\n");
 
 await Bun.write(output, generated);

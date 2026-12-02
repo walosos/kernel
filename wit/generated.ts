@@ -50,3 +50,9 @@ export interface WalosProcessSpawn {
   // funcs
   spawn(path: string, args: Array<string>, env: Array<string>): Result<Own<WalosProcessSpawnSpawnHandle>, string>;
 }
+
+// resource type spawn-handle
+export interface WalosProcessSpawnSpawnHandle {
+  // funcs
+  terminate(): Feature<void>;
+}
