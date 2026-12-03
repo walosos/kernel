@@ -1,0 +1,6 @@
+{
+    "name": "kernel container",
+    "build": {
+        "dockerfile": "Dockerfile"
+    }
+}
