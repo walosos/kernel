@@ -2,5 +2,13 @@
     "name": "kernel container",
     "build": {
         "dockerfile": "Dockerfile"
+    },
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "oxc.oxc-vscode",
+                "oven.bun-vscode"
+            ]
+        }
     }
 }
